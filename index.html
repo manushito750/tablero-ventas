@@ -53,10 +53,11 @@ th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--bd);white-s
     <select id="fr" aria-label="Región"></select><select id="fv" aria-label="Vendedor"></select><select id="fp" aria-label="Producto"></select>
     <div class="date-filter" aria-label="Filtro por fecha"><label>Desde<input id="fd" type="date" aria-label="Fecha desde"></label><label>Hasta<input id="fh" type="date" aria-label="Fecha hasta"></label></div>
     <label class="mu">Meta del equipo (S/) <input id="meta" type="number" min="0" step="1000"></label>
+    <button class="btn sec" id="rstmeta" type="button">Restablecer metas</button>
   </div>
 </header>
 <main>
-  <section class="card"><div class="hd"><h3>Metas mensuales por vendedor (S/)</h3><span class="mu">Por defecto, la meta del equipo se reparte en partes iguales.</span></div><div id="goals" class="fm"></div></section>
+  <section class="card"><div class="hd"><h3>Metas mensuales por vendedor (S/)</h3><span class="mu">Las metas manuales se conservan; el saldo se reparte entre las automáticas.</span></div><div id="goals" class="fm"></div></section>
   <div id="nochart" class="card er" hidden>No se pudo cargar la librería de gráficos. Revisa tu conexión; los indicadores y el análisis siguen funcionando.</div>
   <section class="k" id="kp" aria-label="Indicadores"></section>
   <div class="g">
@@ -99,7 +100,7 @@ const fmt=n=>'S/ '+Math.round(n).toLocaleString('es-PE'),pc=n=>(n*100).toFixed(0
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KEY='tablero-ventas-v1',ESTADOS=['Ganada','Perdida','Negociación'],PAL=['#2447c5','#1b8a5a','#b9700a','#c43d3d','#6b7bb0','#5f6b76'];
 const TODAY=new Date(),TM=TODAY.toISOString().slice(0,7);
-let S=[],meta=160000,metas={},charts={};
+let S=[],meta=160000,metas={},metasManuales={},charts={};
 
 function demo(){
   let s=42;const r=()=>(s=s*16807%2147483647)/2147483647,pick=a=>a[Math.floor(r()*a.length)];
@@ -117,9 +118,9 @@ function demo(){
   }
   return out.sort((a,b)=>a.fecha.localeCompare(b.fecha)).map((o,i)=>({id:i+1,...o}));
 }
-function save(){try{localStorage.setItem(KEY,JSON.stringify({S,meta,metas}))}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({S,meta,metas,metasManuales}))}catch(e){}}
 function load(){
-  try{const d=JSON.parse(localStorage.getItem(KEY)||'null');if(d&&Array.isArray(d.S)&&d.S.length){S=d.S;meta=Number.isFinite(+d.meta)?Math.max(0,+d.meta):meta;metas=d.metas&&typeof d.metas==='object'?d.metas:{};return}}catch(e){}
+  try{const d=JSON.parse(localStorage.getItem(KEY)||'null');if(d&&Array.isArray(d.S)&&d.S.length){S=d.S;meta=Number.isFinite(+d.meta)?Math.max(0,+d.meta):meta;metas=d.metas&&typeof d.metas==='object'?d.metas:{};metasManuales=d.metasManuales&&typeof d.metasManuales==='object'?d.metasManuales:{};return}}catch(e){}
   S=demo();
 }
 const nid=()=>S.reduce((m,x)=>Math.max(m,x.id),0)+1;
@@ -128,12 +129,20 @@ function fillSel(id,k,all){const el=$(id),cur=el.value;el.innerHTML=`<option val
 function fillLists(){fillSel('#fr','region','Todas las regiones');fillSel('#fv','vendedor','Todos los vendedores');fillSel('#fp','producto','Todos los productos');
   [['#dv','vendedor'],['#dr','region'],['#dp','producto']].forEach(([i,k])=>$(i).innerHTML=uniq(k).map(v=>`<option value="${esc(v)}">`).join(''));syncGoals()}
 function syncGoals(){const sellers=uniq('vendedor');if(!sellers.length){$('#goals').innerHTML='<span class="mu">Agrega ventas para definir metas por vendedor.</span>';return}
-  const fallback=meta/sellers.length;sellers.forEach(v=>{if(!Number.isFinite(+metas[v])||+metas[v]<0)metas[v]=fallback});
+  sellers.forEach(v=>{if(!Number.isFinite(+metas[v])||+metas[v]<0)metas[v]=0});
+  const manual=sellers.filter(v=>metasManuales[v]),automatic=sellers.filter(v=>!metasManuales[v]);
+  const left=Math.max(0,meta-manual.reduce((t,v)=>t+Number(metas[v]),0)),share=automatic.length?left/automatic.length:0;
+  automatic.forEach(v=>metas[v]=share);
   $('#goals').innerHTML=sellers.map((v,i)=>`<label>${esc(v)}<input type="number" min="0" step="1000" aria-label="Meta mensual de ${esc(v)}" data-goal="${i}" value="${Number(metas[v])}"></label>`).join('');
-  $('#goals').querySelectorAll('[data-goal]').forEach((el,i)=>el.onchange=()=>{metas[sellers[i]]=Math.max(0,+el.value||0);save();render()});save();
+  $('#goals').querySelectorAll('[data-goal]').forEach((el,i)=>el.onchange=()=>{const v=sellers[i],value=Math.max(0,+el.value||0),oldValue=Number(metas[v])||0;
+    const manualTotal=sellers.filter(x=>metasManuales[x]&&x!==v).reduce((t,x)=>t+(Number(metas[x])||0),0)+value;
+    const remaining=sellers.filter(x=>!metasManuales[x]||x===v).length-1;
+    if(manualTotal>meta||(remaining===0&&manualTotal!==meta)){el.value=oldValue;msg('Ajusta el monto para que las metas manuales no superen la meta del equipo y quede saldo para las metas automáticas.',1);return}
+    metas[v]=value;metasManuales[v]=true;syncGoals();render()});save();
 }
 const F=()=>{const a=$('#fr').value,b=$('#fv').value,c=$('#fp').value,d=$('#fd').value,h=$('#fh').value;return S.filter(x=>(!a||x.region===a)&&(!b||x.vendedor===b)&&(!c||x.producto===c)&&(!d||x.fecha>=d)&&(!h||x.fecha<=h))};
-const viewGoal=a=>[...new Set(a.map(x=>x.vendedor))].reduce((t,v)=>t+(Number(metas[v])||0),0);
+const withoutDateFilter=()=>{const a=$('#fr').value,b=$('#fv').value,c=$('#fp').value;return S.filter(x=>(!a||x.region===a)&&(!b||x.vendedor===b)&&(!c||x.producto===c))};
+const viewGoal=()=>{const selected=$('#fv').value;return (selected?[selected]:uniq('vendedor')).reduce((t,v)=>t+(Number(metas[v])||0),0)};
 const sum=a=>a.reduce((t,x)=>t+x.monto,0);
 const grp=(a,k)=>{const o={};a.forEach(x=>o[x[k]]=(o[x[k]]||0)+x.monto);return Object.entries(o).sort((p,q)=>q[1]-p[1])};
 function kpis(a){const w=a.filter(x=>x.estado==='Ganada'),l=a.filter(x=>x.estado==='Perdida'),o=a.filter(x=>x.estado==='Negociación');
@@ -171,17 +180,20 @@ function render(){
 }
 
 function analizar(){
-  const a=F();if(!a.length)return[{t:'Sin datos',i:['No hay operaciones con los filtros actuales.']}];
-  const k=kpis(a),done=lastSixClosed(a),won=a.filter(x=>x.estado==='Ganada'),R=[],noCompare=!!($('#fr').value||$('#fp').value),target=viewGoal(a);
+  const a=F();
+  const k=kpis(a),done=lastSixClosed(withoutDateFilter()),won=a.filter(x=>x.estado==='Ganada'),R=[],noCompare=!!($('#fr').value||$('#fp').value),target=viewGoal();
   const res=[`Ventas ganadas: ${fmt(k.ven)} en ${k.n} operaciones, con ticket promedio de ${fmt(k.tk)}.`,`Tasa de cierre de ${pc(k.cierre)} y pipeline abierto de ${fmt(k.pipe)} (${k.np} oportunidades). Valor esperado del pipeline: ${fmt(k.pipe*k.cierre)}.`];
-  const pro=[];let fc=null;
-  if(done.length===6){
-    const d=done.slice(-6),n=d.length,ys=d.map(x=>x[1]),mx=(n-1)/2,my=sum(ys.map(v=>({monto:v})))/n;let num=0,den=0;
+  const pro=[];let fc=null,isReference=false;
+  const monthsWithSales=done.filter(x=>x[1]>0).length;
+  if(monthsWithSales<3)pro.push('Datos insuficientes para proyectar.');
+  else{
+    const d=done,n=d.length,ys=d.map(x=>x[1]),mx=(n-1)/2,my=sum(ys.map(v=>({monto:v})))/n;let num=0,den=0;
     ys.forEach((y,i)=>{num+=(i-mx)*(y-my);den+=(i-mx)**2});const b=num/den,c=my-b*mx;fc=Math.max(0,c+b*n);
     res.push(`Tendencia: las ventas ${b>0?'crecen':b<0?'caen':'se mantienen estables'} en promedio ${fmt(Math.abs(b))} por mes (últimos ${n} meses cerrados).`);
-    const nx=MES[TODAY.getMonth()];
-    pro.push(noCompare?'La meta no está disponible con este filtro.':target>0?`Proyección de ${MES[TODAY.getMonth()]} ${TODAY.getFullYear()}: ${fmt(fc)}, equivalente a ${pc(fc/target)} de la meta de ${fmt(target)}.`:`Proyección de ${MES[TODAY.getMonth()]} ${TODAY.getFullYear()}: ${fmt(fc)}. Falta definir la meta.`);
-    if(!noCompare&&target>0){const gap=target-fc;pro.push(gap>0?`Brecha estimada de ${fmt(gap)}. Con tu tasa de cierre actual necesitas cerca de ${fmt(gap/Math.max(k.cierre,.05))} en oportunidades nuevas calificadas.`:'Se proyecta superar la meta mensual.');}
+    const avg3=ys.slice(-3).reduce((t,v)=>t+v,0)/3;isReference=fc===0&&avg3>0;if(isReference)fc=avg3;
+    if(isReference)pro.push(`Referencia para ${MES[TODAY.getMonth()]} ${TODAY.getFullYear()} (promedio de los últimos 3 meses): ${fmt(fc)}.`);
+    else pro.push(noCompare?'La meta no está disponible con este filtro.':target>0?`Proyección de ${MES[TODAY.getMonth()]} ${TODAY.getFullYear()}: ${fmt(fc)}, equivalente a ${pc(fc/target)} de la meta de ${fmt(target)}.`:`Proyección de ${MES[TODAY.getMonth()]} ${TODAY.getFullYear()}: ${fmt(fc)}. Falta definir la meta.`);
+    if(!isReference&&!noCompare&&target>0){const gap=target-fc;pro.push(gap>0?`Brecha estimada de ${fmt(gap)}. Con tu tasa de cierre actual necesitas cerca de ${fmt(gap/Math.max(k.cierre,.05))} en oportunidades nuevas calificadas.`:'Se proyecta superar la meta mensual.');}
   }
   R.push({t:'Resumen',i:res},{t:'Proyección y brecha',i:pro});
   const rend=[],tv=grp(won,'vendedor')[0],tr=grp(won,'region')[0],tp=grp(won,'producto')[0];
@@ -196,7 +208,7 @@ function analizar(){
   R.push({t:'Riesgos',i:rie});
   const ac=[];if(st.length)ac.push('Reunión de revisión de pipeline esta semana, empezando por las oportunidades estancadas.');
   if(low&&low.r<k.cierre-.08)ac.push(`Sesión de acompañamiento comercial con ${low.v}.`);
-  if(fc!==null&&!noCompare&&target>0&&fc<target&&tp)ac.push(`Reforzar la prospección de ${tp[0]} en ${tr[0]}, donde hoy se vende más.`);
+  if(fc!==null&&!isReference&&!noCompare&&target>0&&fc<target&&tp)ac.push(`Reforzar la prospección de ${tp[0]} en ${tr[0]}, donde hoy se vende más.`);
   if(tc&&tc[1]/k.ven>.2)ac.push('Plan para sumar clientes medianos y repartir el riesgo.');
   if(!ac.length)ac.push('Mantener el ritmo actual y revisar el análisis cada semana.');
   R.push({t:'Acciones sugeridas',i:ac});return R;
@@ -207,22 +219,36 @@ $('#an').onclick=()=>{const R=analizar();$('#out').className='ins';$('#out').inn
 $('#cp').onclick=async()=>{try{await navigator.clipboard.writeText(txt);msg('Análisis copiado.')}catch(e){msg('No se pudo copiar. Selecciona el texto manualmente.',1)}};
 
 function msg(t,err){const m=$('#msg');m.textContent=t;m.style.color=err?'var(--er)':'var(--ok)'}
+function motivoVenta(v){
+  const[f,c,vd,rg,p,mo,es]=v;
+  if(!f||!c||!vd||!rg||!p||!mo||!es)return 'dato obligatorio vacío';
+  const fecha=new Date(f+'T00:00:00Z');if(!/^\d{4}-\d{2}-\d{2}$/.test(f)||isNaN(fecha)||fecha.toISOString().slice(0,10)!==f)return 'fecha inválida';
+  const monto=parseFloat(String(mo).replace(/[^\d.\-]/g,''));
+  if(!(monto>0&&monto<1e9))return 'monto inválido';
+  const estado=ESTADOS.some(x=>x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()===String(es).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase());
+  if(!estado)return 'estado inválido';
+  return '';
+}
 function norm(v){
-  const[f,c,vd,rg,p,mo,es]=v;if(!/^\d{4}-\d{2}-\d{2}$/.test(f)||isNaN(new Date(f)))return null;
-  const monto=parseFloat(String(mo).replace(/[^\d.\-]/g,''));if(!(monto>0&&monto<1e9))return null;
-  const e=ESTADOS.find(x=>x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()===String(es).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase());
-  if(!e||!c||!vd||!rg||!p)return null;const t=s=>s.slice(0,60);
+  if(motivoVenta(v))return null;
+  const[f,c,vd,rg,p,mo,es]=v,monto=parseFloat(String(mo).replace(/[^\d.\-]/g,''));
+  const e=ESTADOS.find(x=>x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()===String(es).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()),t=s=>s.slice(0,60);
   return{fecha:f,cliente:t(c),vendedor:t(vd),region:t(rg),producto:t(p),monto:Math.round(monto),estado:e};
 }
 function line(l,d){const o=[];let c='',q=false;for(const ch of l){if(ch==='"')q=!q;else if(ch===d&&!q){o.push(c);c=''}else c+=ch}o.push(c);return o.map(s=>s.trim())}
 function importCsv(t){
-  const L=t.replace(/^\uFEFF/,'').split(/\r?\n/).filter(Boolean);if(L.length<2)return msg('El archivo está vacío. Descarga la plantilla para ver el formato.',1);
-  const d=L[0].includes(';')?';':',',h=line(L[0],d).map(s=>s.toLowerCase()),need=['fecha','cliente','vendedor','region','producto','monto','estado'],ix=need.map(n=>h.indexOf(n));
+  const lines=t.replace(/^\uFEFF/,'').split(/\r?\n/).map((text,i)=>({text,row:i+1})).filter(x=>x.text.trim()!=='');
+  if(!lines.length)return msg('El archivo está vacío. Descarga la plantilla para ver el formato.',1);
+  const d=lines[0].text.includes(';')?';':',',h=line(lines[0].text,d).map(s=>s.toLowerCase()),need=['fecha','cliente','vendedor','region','producto','monto','estado'],ix=need.map(n=>h.indexOf(n));
   if(ix.some(i=>i<0))return msg('Faltan columnas: '+need.filter((n,i)=>ix[i]<0).join(', ')+'.',1);
-  const add=[];let bad=0;L.slice(1,5001).forEach(l=>{const c=line(l,d),r=norm(ix.map(i=>c[i]||''));r?add.push(r):bad++});
-  if(!add.length)return msg('Ninguna fila es válida. Revisa fechas (AAAA-MM-DD), montos y estados.',1);
+  const rows=lines.slice(1);if(!rows.length)return msg('El archivo no contiene filas de datos.',1);
+  const add=[],issues=[],limit=rows.slice(0,5000);
+  limit.forEach(({text,row})=>{const c=line(text,d),v=ix.map(i=>c[i]||''),reason=motivoVenta(v);if(reason)issues.push('Fila '+row+': '+reason);else add.push(norm(v))});
+  if(rows.length>limit.length)issues.push((rows.length-limit.length)+' filas no procesadas por el límite de 5000.');
+  const detalle=issues.length?' Filas descartadas: '+issues.slice(0,5).join('; ')+(issues.length>5?'; y '+(issues.length-5)+' más.':'.'):'';
+  if(!add.length)return msg('No se importó ninguna fila válida.'+detalle,1);
   if($('#rep').checked)S=[];let id=nid();add.forEach(r=>S.push({id:id++,...r}));after();
-  msg(`${add.length} ventas importadas${bad?`; ${bad} filas descartadas por datos inválidos`:''}.`,bad&&!add.length);
+  msg(add.length+' ventas importadas.'+detalle,issues.length>0);
 }
 function after(){save();fillLists();render()}
 const cell=v=>{v=String(v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return /[",;\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
@@ -236,8 +262,11 @@ $('#fm').onsubmit=e=>{e.preventDefault();const v=['ff','fc','fvv','frr','fpp','f
   S.push({id:nid(),...r});after();$('#fc').value='';$('#fmo').value='';msg('Venta agregada.')};
 $('#tb').onclick=e=>{const b=e.target.closest('.x');if(!b)return;S=S.filter(x=>x.id!==+b.dataset.id);after();msg('Venta eliminada.')};
 let armed=false;$('#rst').onclick=function(){if(!armed){armed=true;this.textContent='Confirmar: se perderán tus datos';setTimeout(()=>{armed=false;this.textContent='Restablecer datos de ejemplo'},4000);return}
-  armed=false;this.textContent='Restablecer datos de ejemplo';S=demo();meta=160000;metas={};$('#meta').value=meta;after();msg('Datos de ejemplo restablecidos.')};
-$('#meta').onchange=()=>{meta=Math.max(0,+$('#meta').value||0);metas={};save();syncGoals();render()};
+  armed=false;this.textContent='Restablecer datos de ejemplo';S=demo();meta=160000;metas={};metasManuales={};$('#meta').value=meta;after();msg('Datos de ejemplo restablecidos.')};
+$('#meta').onchange=()=>{const sellers=uniq('vendedor'),next=Math.max(0,+$('#meta').value||0),manualTotal=sellers.filter(v=>metasManuales[v]).reduce((t,v)=>t+(Number(metas[v])||0),0),automatic=sellers.filter(v=>!metasManuales[v]).length;
+  if(next<manualTotal||(sellers.length>0&&automatic===0&&next!==manualTotal)){ $('#meta').value=meta;return msg('La meta del equipo debe cubrir las metas manuales y dejar saldo para repartir. Restablece las metas si quieres volver al reparto igual.',1)}
+  meta=next;syncGoals();render()};
+$('#rstmeta').onclick=()=>{metas={};metasManuales={};syncGoals();save();render();msg('Metas repartidas nuevamente en partes iguales.')};
 ['#fr','#fv','#fp','#fd','#fh'].forEach(i=>$(i).onchange=render);
 load();$('#meta').value=meta;$('#ff').value=TODAY.toISOString().slice(0,10);fillLists();render();
 </script>
