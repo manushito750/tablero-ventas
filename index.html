@@ -17,6 +17,8 @@ h1,h3{margin:0}h1{font:600 22px "Newsreader",Georgia,serif}h3{font-size:15px;fon
 header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between;padding:14px 28px;background:var(--cd);border-bottom:1px solid var(--bd)}
 .tag{font:500 12px "Public Sans",sans-serif;background:var(--ac2);color:var(--ac);padding:2px 10px;border-radius:99px;margin-left:8px;vertical-align:middle}
 .fl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.date-filter{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+.date-filter label{display:grid;gap:2px;font-size:11px;color:var(--mu)}
 select,input{font:inherit;color:var(--tx);background:var(--cd);border:1px solid var(--bd);border-radius:6px;padding:7px 10px;min-width:0}
 input[type=number]{width:110px}
 :focus-visible{outline:2px solid var(--ac);outline-offset:2px}
@@ -49,10 +51,12 @@ th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--bd);white-s
   <div><h1>Tablero de ventas<span class="tag">Datos ficticios</span></h1><span class="mu">Seguimiento comercial del equipo</span></div>
   <div class="fl">
     <select id="fr" aria-label="Región"></select><select id="fv" aria-label="Vendedor"></select><select id="fp" aria-label="Producto"></select>
-    <label class="mu">Meta mensual S/ <input id="meta" type="number" min="0" step="1000"></label>
+    <div class="date-filter" aria-label="Filtro por fecha"><label>Desde<input id="fd" type="date" aria-label="Fecha desde"></label><label>Hasta<input id="fh" type="date" aria-label="Fecha hasta"></label></div>
+    <label class="mu">Meta del equipo (S/) <input id="meta" type="number" min="0" step="1000"></label>
   </div>
 </header>
 <main>
+  <section class="card"><div class="hd"><h3>Metas mensuales por vendedor (S/)</h3><span class="mu">Por defecto, la meta del equipo se reparte en partes iguales.</span></div><div id="goals" class="fm"></div></section>
   <div id="nochart" class="card er" hidden>No se pudo cargar la librería de gráficos. Revisa tu conexión; los indicadores y el análisis siguen funcionando.</div>
   <section class="k" id="kp" aria-label="Indicadores"></section>
   <div class="g">
@@ -60,9 +64,10 @@ th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--bd);white-s
     <div class="card c4"><h3>Ventas por producto</h3><div class="ch"><canvas id="c2" role="img" aria-label="Mix de productos"></canvas></div></div>
     <div class="card c8">
       <div class="hd"><h3>Análisis y plan de acción</h3><div class="fl"><button class="btn" id="an">Generar análisis</button><button class="btn sec" id="cp" hidden>Copiar texto</button></div></div>
-      <div id="out" class="ins mu">Genera un análisis con los filtros activos: proyección del próximo mes, brecha frente a la meta, oportunidades en riesgo y acciones sugeridas.</div>
+      <div id="out" class="ins mu">Genera un análisis con los filtros activos: proyección del mes en curso basada en los últimos seis meses cerrados, avance frente a la meta, oportunidades en riesgo y acciones sugeridas.</div>
     </div>
     <div class="card c4"><h3>Ventas por vendedor</h3><div class="ch"><canvas id="c3" role="img" aria-label="Ventas por vendedor"></canvas></div></div>
+    <div class="card c12"><h3>Embudo por estado</h3><div class="ch"><canvas id="c4" role="img" aria-label="Cantidad y monto por estado de venta"></canvas></div></div>
     <div class="card c12">
       <h3>Registrar o cargar ventas</h3>
       <form id="fm" class="fm" style="margin-top:12px">
@@ -94,7 +99,7 @@ const fmt=n=>'S/ '+Math.round(n).toLocaleString('es-PE'),pc=n=>(n*100).toFixed(0
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KEY='tablero-ventas-v1',ESTADOS=['Ganada','Perdida','Negociación'],PAL=['#2447c5','#1b8a5a','#b9700a','#c43d3d','#6b7bb0','#5f6b76'];
 const TODAY=new Date(),TM=TODAY.toISOString().slice(0,7);
-let S=[],meta=160000,charts={};
+let S=[],meta=160000,metas={},charts={};
 
 function demo(){
   let s=42;const r=()=>(s=s*16807%2147483647)/2147483647,pick=a=>a[Math.floor(r()*a.length)];
@@ -112,17 +117,23 @@ function demo(){
   }
   return out.sort((a,b)=>a.fecha.localeCompare(b.fecha)).map((o,i)=>({id:i+1,...o}));
 }
-function save(){try{localStorage.setItem(KEY,JSON.stringify({S,meta}))}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({S,meta,metas}))}catch(e){}}
 function load(){
-  try{const d=JSON.parse(localStorage.getItem(KEY)||'null');if(d&&Array.isArray(d.S)&&d.S.length){S=d.S;meta=+d.meta||meta;return}}catch(e){}
+  try{const d=JSON.parse(localStorage.getItem(KEY)||'null');if(d&&Array.isArray(d.S)&&d.S.length){S=d.S;meta=Number.isFinite(+d.meta)?Math.max(0,+d.meta):meta;metas=d.metas&&typeof d.metas==='object'?d.metas:{};return}}catch(e){}
   S=demo();
 }
 const nid=()=>S.reduce((m,x)=>Math.max(m,x.id),0)+1;
 const uniq=k=>[...new Set(S.map(x=>x[k]))].sort();
 function fillSel(id,k,all){const el=$(id),cur=el.value;el.innerHTML=`<option value="">${all}</option>`+uniq(k).map(v=>`<option>${esc(v)}</option>`).join('');el.value=uniq(k).includes(cur)?cur:''}
 function fillLists(){fillSel('#fr','region','Todas las regiones');fillSel('#fv','vendedor','Todos los vendedores');fillSel('#fp','producto','Todos los productos');
-  [['#dv','vendedor'],['#dr','region'],['#dp','producto']].forEach(([i,k])=>$(i).innerHTML=uniq(k).map(v=>`<option value="${esc(v)}">`).join(''))}
-const F=()=>{const a=$('#fr').value,b=$('#fv').value,c=$('#fp').value;return S.filter(x=>(!a||x.region===a)&&(!b||x.vendedor===b)&&(!c||x.producto===c))};
+  [['#dv','vendedor'],['#dr','region'],['#dp','producto']].forEach(([i,k])=>$(i).innerHTML=uniq(k).map(v=>`<option value="${esc(v)}">`).join(''));syncGoals()}
+function syncGoals(){const sellers=uniq('vendedor');if(!sellers.length){$('#goals').innerHTML='<span class="mu">Agrega ventas para definir metas por vendedor.</span>';return}
+  const fallback=meta/sellers.length;sellers.forEach(v=>{if(!Number.isFinite(+metas[v])||+metas[v]<0)metas[v]=fallback});
+  $('#goals').innerHTML=sellers.map((v,i)=>`<label>${esc(v)}<input type="number" min="0" step="1000" aria-label="Meta mensual de ${esc(v)}" data-goal="${i}" value="${Number(metas[v])}"></label>`).join('');
+  $('#goals').querySelectorAll('[data-goal]').forEach((el,i)=>el.onchange=()=>{metas[sellers[i]]=Math.max(0,+el.value||0);save();render()});save();
+}
+const F=()=>{const a=$('#fr').value,b=$('#fv').value,c=$('#fp').value,d=$('#fd').value,h=$('#fh').value;return S.filter(x=>(!a||x.region===a)&&(!b||x.vendedor===b)&&(!c||x.producto===c)&&(!d||x.fecha>=d)&&(!h||x.fecha<=h))};
+const viewGoal=a=>[...new Set(a.map(x=>x.vendedor))].reduce((t,v)=>t+(Number(metas[v])||0),0);
 const sum=a=>a.reduce((t,x)=>t+x.monto,0);
 const grp=(a,k)=>{const o={};a.forEach(x=>o[x[k]]=(o[x[k]]||0)+x.monto);return Object.entries(o).sort((p,q)=>q[1]-p[1])};
 function kpis(a){const w=a.filter(x=>x.estado==='Ganada'),l=a.filter(x=>x.estado==='Perdida'),o=a.filter(x=>x.estado==='Negociación');
@@ -130,15 +141,18 @@ function kpis(a){const w=a.filter(x=>x.estado==='Ganada'),l=a.filter(x=>x.estado
 function monthly(a){const o={};a.forEach(x=>{if(x.estado==='Ganada'){const k=x.fecha.slice(0,7);o[k]=(o[k]||0)+x.monto}});
   const ks=Object.keys(o).sort();if(!ks.length)return[];const out=[],last=ks[ks.length-1];let[y,m]=ks[0].split('-').map(Number);
   for(;;){const k=y+'-'+String(m).padStart(2,'0');out.push([k,o[k]||0]);if(k>=last)break;if(++m>12){m=1;y++}}return out.slice(-12)}
+function lastSixClosed(a){const end=new Date(Date.UTC(TODAY.getFullYear(),TODAY.getMonth(),1)),start=new Date(Date.UTC(TODAY.getFullYear(),TODAY.getMonth()-6,1)),o={};
+  a.forEach(x=>{if(x.estado==='Ganada'&&x.fecha<end.toISOString().slice(0,10)){const key=x.fecha.slice(0,7);o[key]=(o[key]||0)+x.monto}});
+  const out=[];for(let i=0;i<6;i++){const d=new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+i,1)),key=d.toISOString().slice(0,7);out.push([key,o[key]||0])}return out}
 const mlabel=k=>MES[+k.slice(5)-1]+' '+k.slice(2,4);
 
 function mk(id,cfg){if(charts[id])charts[id].destroy();charts[id]=new Chart($('#'+id),cfg)}
 function render(){
-  const a=F(),k=kpis(a),m=monthly(a),cm=(m.find(x=>x[0]===TM)||[0,0])[1],pct=meta?cm/meta:0;
+  const a=F(),k=kpis(a),m=monthly(a),cm=(m.find(x=>x[0]===TM)||[0,0])[1],noCompare=!!($('#fr').value||$('#fp').value),target=viewGoal(a),targetOK=!noCompare&&target>0,pct=targetOK?cm/target:null;
   const card=(l,v,s,x='')=>`<div class="card kp"><span class="mu">${l}</span><b>${v}</b><span class="mu">${s}</span>${x}</div>`;
   $('#kp').innerHTML=card('Ventas ganadas',fmt(k.ven),k.n+' operaciones')+card('Ticket promedio',fmt(k.tk),'por venta ganada')
     +card('Tasa de cierre',pc(k.cierre),'ganadas sobre cerradas')+card('Pipeline abierto',fmt(k.pipe),k.np+' en negociación')
-    +card('Mes en curso',fmt(cm),pc(pct)+' de la meta',`<div class="bar"><i style="width:${Math.min(100,pct*100)}%"></i></div>`);
+    +card('Mes en curso',fmt(cm),noCompare?'Meta no disponible con este filtro':targetOK?pc(pct)+' de la meta total ('+fmt(target)+')':!target?'Falta definir la meta':'Meta no disponible con este filtro',targetOK?`<div class="bar"><i style="width:${Math.min(100,pct*100)}%"></i></div>`:'');
   const rows=a.slice().sort((p,q)=>q.fecha.localeCompare(p.fecha)||q.id-p.id).slice(0,12),cl={Ganada:'ok',Perdida:'er','Negociación':'wa'};
   $('#tb').innerHTML=rows.length?rows.map(x=>`<tr><td>${esc(x.fecha)}</td><td>${esc(x.cliente)}</td><td>${esc(x.vendedor)}</td><td>${esc(x.region)}</td><td>${esc(x.producto)}</td><td class="r">${fmt(x.monto)}</td><td><span class="b ${cl[x.estado]||''}">${esc(x.estado)}</span></td><td><button class="x" data-id="${x.id}" aria-label="Eliminar venta" title="Eliminar">×</button></td></tr>`).join('')
     :'<tr><td colspan="8" class="mu">No hay operaciones con estos filtros. Cambia los filtros o agrega una venta.</td></tr>';
@@ -146,27 +160,29 @@ function render(){
   const cs=getComputedStyle(document.documentElement);Chart.defaults.color=cs.getPropertyValue('--mu').trim();Chart.defaults.borderColor=cs.getPropertyValue('--bd').trim();
   const ac=cs.getPropertyValue('--ac').trim(),wa=cs.getPropertyValue('--wa').trim(),won=a.filter(x=>x.estado==='Ganada');
   mk('c1',{type:'bar',data:{labels:m.map(x=>mlabel(x[0])),datasets:[{label:'Ventas ganadas',data:m.map(x=>x[1]),backgroundColor:ac,borderRadius:4},
-    {type:'line',label:'Meta mensual',data:m.map(()=>meta),borderColor:wa,borderDash:[6,4],pointRadius:0}]},
+    ...(!noCompare&&target>0?[{type:'line',label:'Meta mensual',data:m.map(()=>target),borderColor:wa,borderDash:[6,4],pointRadius:0}]:[])]},
     options:{maintainAspectRatio:false,scales:{y:{ticks:{callback:v=>'S/ '+v/1000+' mil'}}}}});
   const gp=grp(won,'producto');
   mk('c2',{type:'doughnut',data:{labels:gp.map(x=>x[0]),datasets:[{data:gp.map(x=>x[1]),backgroundColor:PAL,borderWidth:0}]},options:{maintainAspectRatio:false,cutout:'62%',plugins:{legend:{position:'bottom'}}}});
   const gv=grp(won,'vendedor');
   mk('c3',{type:'bar',data:{labels:gv.map(x=>x[0]),datasets:[{label:'Ventas ganadas',data:gv.map(x=>x[1]),backgroundColor:ac,borderRadius:4}]},options:{indexAxis:'y',maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{x:{ticks:{callback:v=>v/1000+' mil'}}}}});
+  const estados=['Negociación','Ganada','Perdida'],conteos=estados.map(e=>a.filter(x=>x.estado===e).length),montos=estados.map(e=>sum(a.filter(x=>x.estado===e))),colores=[wa,cs.getPropertyValue('--ok').trim(),cs.getPropertyValue('--er').trim()];
+  mk('c4',{type:'bar',data:{labels:estados,datasets:[{label:'Cantidad de operaciones',data:conteos,backgroundColor:colores,borderRadius:4,xAxisID:'xCount'},{label:'Monto (S/)',data:montos,backgroundColor:colores.map(x=>x+'99'),borderRadius:4,xAxisID:'xAmount'}]},options:{indexAxis:'y',maintainAspectRatio:false,plugins:{legend:{position:'bottom'},tooltip:{callbacks:{label:c=>c.dataset.label==='Monto (S/)'?c.dataset.label+': '+fmt(c.raw):c.dataset.label+': '+c.raw}}},scales:{xCount:{type:'linear',position:'bottom',beginAtZero:true,title:{display:true,text:'Cantidad'},ticks:{precision:0}},xAmount:{type:'linear',position:'top',beginAtZero:true,grid:{drawOnChartArea:false},title:{display:true,text:'Monto (S/)'},ticks:{callback:v=>'S/ '+v/1000+' mil'}}}}});
 }
 
 function analizar(){
   const a=F();if(!a.length)return[{t:'Sin datos',i:['No hay operaciones con los filtros actuales.']}];
-  const k=kpis(a),m=monthly(a),done=m.filter(x=>x[0]<TM),won=a.filter(x=>x.estado==='Ganada'),R=[];
+  const k=kpis(a),done=lastSixClosed(a),won=a.filter(x=>x.estado==='Ganada'),R=[],noCompare=!!($('#fr').value||$('#fp').value),target=viewGoal(a);
   const res=[`Ventas ganadas: ${fmt(k.ven)} en ${k.n} operaciones, con ticket promedio de ${fmt(k.tk)}.`,`Tasa de cierre de ${pc(k.cierre)} y pipeline abierto de ${fmt(k.pipe)} (${k.np} oportunidades). Valor esperado del pipeline: ${fmt(k.pipe*k.cierre)}.`];
   const pro=[];let fc=null;
-  if(done.length>=3){
+  if(done.length===6){
     const d=done.slice(-6),n=d.length,ys=d.map(x=>x[1]),mx=(n-1)/2,my=sum(ys.map(v=>({monto:v})))/n;let num=0,den=0;
     ys.forEach((y,i)=>{num+=(i-mx)*(y-my);den+=(i-mx)**2});const b=num/den,c=my-b*mx;fc=Math.max(0,c+b*n);
-    res.push(`Tendencia: las ventas ${b>=0?'crecen':'caen'} en promedio ${fmt(Math.abs(b))} por mes (últimos ${n} meses cerrados).`);
-    const [y,mo]=done[done.length-1][0].split('-').map(Number),nx=MES[mo%12];
-    pro.push(`Proyección de ${nx}: ${fmt(fc)}, equivalente a ${pc(fc/meta)} de la meta de ${fmt(meta)}.`);
-    const gap=meta-fc;pro.push(gap>0?`Brecha estimada de ${fmt(gap)}. Con tu tasa de cierre actual necesitas cerca de ${fmt(gap/Math.max(k.cierre,.05))} en oportunidades nuevas calificadas.`:'Se proyecta superar la meta mensual.');
-  }else pro.push('Se necesitan al menos 3 meses cerrados para proyectar. Carga más datos históricos.');
+    res.push(`Tendencia: las ventas ${b>0?'crecen':b<0?'caen':'se mantienen estables'} en promedio ${fmt(Math.abs(b))} por mes (últimos ${n} meses cerrados).`);
+    const nx=MES[TODAY.getMonth()];
+    pro.push(noCompare?'La meta no está disponible con este filtro.':target>0?`Proyección de ${MES[TODAY.getMonth()]} ${TODAY.getFullYear()}: ${fmt(fc)}, equivalente a ${pc(fc/target)} de la meta de ${fmt(target)}.`:`Proyección de ${MES[TODAY.getMonth()]} ${TODAY.getFullYear()}: ${fmt(fc)}. Falta definir la meta.`);
+    if(!noCompare&&target>0){const gap=target-fc;pro.push(gap>0?`Brecha estimada de ${fmt(gap)}. Con tu tasa de cierre actual necesitas cerca de ${fmt(gap/Math.max(k.cierre,.05))} en oportunidades nuevas calificadas.`:'Se proyecta superar la meta mensual.');}
+  }
   R.push({t:'Resumen',i:res},{t:'Proyección y brecha',i:pro});
   const rend=[],tv=grp(won,'vendedor')[0],tr=grp(won,'region')[0],tp=grp(won,'producto')[0];
   if(tv)rend.push(`Mejor vendedor: ${tv[0]} (${fmt(tv[1])}). Mejor región: ${tr[0]}. Producto líder: ${tp[0]}.`);
@@ -180,7 +196,7 @@ function analizar(){
   R.push({t:'Riesgos',i:rie});
   const ac=[];if(st.length)ac.push('Reunión de revisión de pipeline esta semana, empezando por las oportunidades estancadas.');
   if(low&&low.r<k.cierre-.08)ac.push(`Sesión de acompañamiento comercial con ${low.v}.`);
-  if(fc!==null&&fc<meta&&tp)ac.push(`Reforzar la prospección de ${tp[0]} en ${tr[0]}, donde hoy se vende más.`);
+  if(fc!==null&&!noCompare&&target>0&&fc<target&&tp)ac.push(`Reforzar la prospección de ${tp[0]} en ${tr[0]}, donde hoy se vende más.`);
   if(tc&&tc[1]/k.ven>.2)ac.push('Plan para sumar clientes medianos y repartir el riesgo.');
   if(!ac.length)ac.push('Mantener el ritmo actual y revisar el análisis cada semana.');
   R.push({t:'Acciones sugeridas',i:ac});return R;
@@ -220,9 +236,9 @@ $('#fm').onsubmit=e=>{e.preventDefault();const v=['ff','fc','fvv','frr','fpp','f
   S.push({id:nid(),...r});after();$('#fc').value='';$('#fmo').value='';msg('Venta agregada.')};
 $('#tb').onclick=e=>{const b=e.target.closest('.x');if(!b)return;S=S.filter(x=>x.id!==+b.dataset.id);after();msg('Venta eliminada.')};
 let armed=false;$('#rst').onclick=function(){if(!armed){armed=true;this.textContent='Confirmar: se perderán tus datos';setTimeout(()=>{armed=false;this.textContent='Restablecer datos de ejemplo'},4000);return}
-  armed=false;this.textContent='Restablecer datos de ejemplo';S=demo();meta=160000;$('#meta').value=meta;after();msg('Datos de ejemplo restablecidos.')};
-$('#meta').onchange=()=>{meta=Math.max(0,+$('#meta').value||0);save();render()};
-['#fr','#fv','#fp'].forEach(i=>$(i).onchange=render);
+  armed=false;this.textContent='Restablecer datos de ejemplo';S=demo();meta=160000;metas={};$('#meta').value=meta;after();msg('Datos de ejemplo restablecidos.')};
+$('#meta').onchange=()=>{meta=Math.max(0,+$('#meta').value||0);metas={};save();syncGoals();render()};
+['#fr','#fv','#fp','#fd','#fh'].forEach(i=>$(i).onchange=render);
 load();$('#meta').value=meta;$('#ff').value=TODAY.toISOString().slice(0,10);fillLists();render();
 </script>
 </body>
